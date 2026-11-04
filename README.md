@@ -24,10 +24,16 @@ SSH/LuCI по этому же диапазону может пропасть. Д
 ## Установка через SSH — одной командой
 
 ```sh
-wget -O /tmp/darkcapture-install.sh https://raw.githubusercontent.com/BranchSeeker/Darkcapture-WRT/main/install.sh && chmod +x /tmp/darkcapture-install.sh && sh /tmp/darkcapture-install.sh'
+wget -O /tmp/darkcapture-install.sh https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh && sh /tmp/darkcapture-install.sh
 ```
 
-Установщик всегда доступен по постоянному пути:
+Установщик всегда доступен по постоянной ссылке — она указывает на последний релиз:
+
+```text
+https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh
+```
+
+Дубликат в ветке (на случай, если релизов ещё нет):
 
 ```text
 https://raw.githubusercontent.com/BranchSeeker/Darkcapture-WRT/main/install.sh
@@ -40,6 +46,12 @@ https://raw.githubusercontent.com/BranchSeeker/Darkcapture-WRT/main/install.sh
 ```
 
 ## Что делает установщик
+
+Установка идёт через APK: установщик скачивает `mrdark-core.apk` и
+`luci-app-mrdark.apk` последнего релиза и ставит их через `apk add`, поэтому
+пакет виден в `apk info`, обновляется и удаляется как обычный пакет OpenWrt.
+Если APK поставить не удалось (нет релиза, нет сети, `--no-deps`), те же файлы
+ставятся из архива исходников того же релиза.
 
 1. Проверяет OpenWrt 25+ и наличие `apk`.
 2. Ставит зависимости: `aircrack-ng`, `tcpdump`, `iw`, `uci`, `ucode`,
@@ -54,12 +66,12 @@ https://raw.githubusercontent.com/BranchSeeker/Darkcapture-WRT/main/install.sh
 Полезные опции:
 
 ```sh
-sh /usr/libexec/darkcapture-wrt/install.sh --no-luci        # только ядро и CLI
-sh /usr/libexec/darkcapture-wrt/install.sh --with-hcxtools  # + hcxtools (.22000)
-sh /usr/libexec/darkcapture-wrt/install.sh --version v1.0.0 # конкретный релиз
+sh /usr/libexec/darkcapture-wrt/install.sh --no-luci             # только ядро и CLI
+sh /usr/libexec/darkcapture-wrt/install.sh --with-hcxtools       # + hcxtools (.22000)
+sh /usr/libexec/darkcapture-wrt/install.sh --version v1.0.0-r57  # конкретный релиз
 ```
 
-Обновление или повторная установка:
+Обновление или повторная установка (всегда последний релиз):
 
 ```sh
 sh /usr/libexec/darkcapture-wrt/install.sh
@@ -71,24 +83,40 @@ sh /usr/libexec/darkcapture-wrt/install.sh
 sh /usr/libexec/darkcapture-wrt/install.sh --uninstall
 ```
 
-## Готовые APK
+## Готовые APK и релизы
 
-При пуше тега `v*` workflow [build-apk.yml](.github/workflows/build-apk.yml)
-собирает универсальные пакеты (`PKGARCH=all`, в APK — `arch:noarch`) и прикрепляет их к релизу:
+Workflow [build-apk.yml](.github/workflows/build-apk.yml) запускается на **каждый
+пуш в `main`**, собирает оба пакета (`PKGARCH=all`, в APK — `arch:noarch`) и
+публикует релиз `v<версия>-r<номер сборки>`, например `v1.0.0-r57`. Номер сборки
+растёт с каждым пушем, поэтому новая версия всегда новее предыдущей и
+`apk upgrade` видит обновление.
 
-- `mrdark-core-*.apk`
-- `luci-app-mrdark-*.apk`
-- `SHA256SUMS`
+В каждом релизе:
 
-Ручная установка на роутер (зависимости подтянутся из фидов):
+- `mrdark-core-<версия>.apk`, `luci-app-mrdark-<версия>.apk` — с версией в имени;
+- `mrdark-core.apk`, `luci-app-mrdark.apk` — те же файлы со стабильными именами;
+- `install.sh` — установщик этого релиза;
+- `VERSION` — тег релиза;
+- `SHA256SUMS`.
+
+Стабильные ссылки — всегда указывают на последний релиз:
+
+```text
+https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh
+https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/mrdark-core.apk
+https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/luci-app-mrdark.apk
+```
+
+Ручная установка на роутер:
 
 ```sh
 apk update
-apk add --allow-untrusted ./mrdark-core-*.apk ./luci-app-mrdark-*.apk
+wget -O /tmp/mrdark-core.apk https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/mrdark-core.apk
+wget -O /tmp/luci-app-mrdark.apk https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/luci-app-mrdark.apk
+apk add --allow-untrusted /tmp/mrdark-core.apk /tmp/luci-app-mrdark.apk
 ```
 
-Основной установщик по-прежнему ставит из исходников и сам подтягивает
-зависимости; APK в git не хранятся — только в релизах.
+APK в git не хранятся — только в релизах.
 
 ## Использование
 

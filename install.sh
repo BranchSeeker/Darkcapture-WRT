@@ -1,7 +1,10 @@
 #!/bin/sh
 # Darkcapture-WRT installer for OpenWrt 25+.
 #
-# Stable location (always the latest installer):
+# Permanent link (always the newest installer):
+#   https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh
+#
+# Mirror from the repository branch:
 #   https://raw.githubusercontent.com/BranchSeeker/Darkcapture-WRT/main/install.sh
 #
 # During installation a copy is stored on the router:
@@ -11,8 +14,12 @@
 #   sh install.sh [options]
 #   sh install.sh --uninstall
 #
-# The installer downloads the latest GitHub release, installs the runtime
-# dependencies with apk and copies the core + LuCI files into place.
+# The installer downloads the APK packages of the newest GitHub release and
+# installs them with apk, so the router keeps a normal package installation
+# (`apk del mrdark-core` works, /etc/config/mrdark survives upgrades).
+# If the APK path is unavailable -- no release yet, download failure, missing
+# dependencies or --no-deps -- it falls back to the source tarball of the same
+# release and copies the files into place.
 # Wi-Fi drivers are intentionally NOT installed.
 
 set -u
@@ -20,11 +27,20 @@ set -u
 REPO="BranchSeeker/Darkcapture-WRT"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/$REPO/$BRANCH"
+GH_BASE="https://github.com/$REPO"
 API_LATEST="https://api.github.com/repos/$REPO/releases/latest"
 INSTALLER_DIR="/usr/libexec/darkcapture-wrt"
 INSTALLER_PATH="$INSTALLER_DIR/install.sh"
 VERSION_FILE="/etc/darkcapture-wrt.version"
 UA="Darkcapture-WRT-installer"
+
+# Package and asset names are part of the release contract: the workflow
+# uploads both the pinned (mrdark-core-1.0.0-r57.apk) and the stable
+# (mrdark-core.apk) names, and the stable ones are what we download here.
+CORE_PKG="mrdark-core"
+LUCI_PKG="luci-app-mrdark"
+CORE_APK="mrdark-core.apk"
+LUCI_APK="luci-app-mrdark.apk"
 
 VERSION=""
 NO_DEPS=0
@@ -34,7 +50,8 @@ UNINSTALL=0
 FORCE=0
 RELEASE_TAG=""
 RELEASE_TAR=""
-API_TAR=""
+ASSET_BASE=""
+MODE=""
 TMP=""
 src_root=""
 pkg=""
@@ -63,18 +80,19 @@ usage() {
   --version TAG     установить конкретный релиз (или "main")
   --no-luci         только ядро и CLI, без LuCI
   --with-hcxtools   дополнительно установить hcxtools (.22000)
-  --no-deps         не устанавливать пакеты OpenWrt
+  --no-deps         не устанавливать пакеты OpenWrt (копирование файлов)
   --uninstall       удалить Darkcapture-WRT (конфиг и артефакты сохраняются)
   --force           продолжить на неподдерживаемой версии OpenWrt
   -h, --help        показать эту справку
 
-Установщик скачивает последний релиз с GitHub и ставит его. Обязательные
-пакеты (aircrack-ng, tcpdump, iw, ucode, ...) устанавливаются через apk.
+Установщик скачивает APK последнего релиза и ставит их через apk, поэтому
+обновление и удаление работают как у обычного пакета OpenWrt. Обязательные
+зависимости (aircrack-ng, tcpdump, iw, ucode, ...) доустанавливаются из фидов.
 Драйверы Wi-Fi НЕ устанавливаются: нужен адаптер, уже поддерживаемый
 вашей сборкой OpenWrt. Драйверы для TP-Link не требуются.
 
-Сам установщик всегда доступен по адресу:
-  $RAW_BASE/install.sh
+Сам установщик всегда доступен по постоянной ссылке:
+  $GH_BASE/releases/latest/download/install.sh
 EOF
 }
 
@@ -217,45 +235,108 @@ install_deps() {
 
 resolve_release() {
 	if [ -n "$VERSION" ]; then
-		RELEASE_TAG=$VERSION
 		case "$VERSION" in
 			main|master)
-				RELEASE_TAR="https://github.com/$REPO/archive/refs/heads/$VERSION.tar.gz"
+				RELEASE_TAG=$VERSION
+				ASSET_BASE=""
+				RELEASE_TAR="$GH_BASE/archive/refs/heads/$VERSION.tar.gz"
+				ok "источник: ветка $VERSION"
+				return 0
 				;;
 			*)
-				RELEASE_TAR="https://github.com/$REPO/archive/refs/tags/$VERSION.tar.gz"
+				RELEASE_TAG=$VERSION
+				ASSET_BASE="$GH_BASE/releases/download/$VERSION"
+				RELEASE_TAR="$GH_BASE/archive/refs/tags/$VERSION.tar.gz"
+				ok "релиз: $RELEASE_TAG"
+				return 0
 				;;
 		esac
-		return 0
 	fi
 
+	# GitHub's "latest" download path always points at the newest release, so
+	# the asset URLs below need no API call at all.
+	ASSET_BASE="$GH_BASE/releases/latest/download"
 	say "[*] Ищу последний релиз..."
-	_json="$TMP/release.json"
-	if fetch "$API_LATEST" "$_json"; then
-		RELEASE_TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_json" | head -n1)
-		API_TAR=$(sed -n 's/.*"tarball_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_json" | head -n1)
+
+	_ver="$TMP/VERSION"
+	if fetch "$ASSET_BASE/VERSION" "$_ver"; then
+		RELEASE_TAG=$(sed -n '1s/[[:space:]]*$//;1p' "$_ver")
+	fi
+	if [ -z "$RELEASE_TAG" ]; then
+		_json="$TMP/release.json"
+		if fetch "$API_LATEST" "$_json"; then
+			RELEASE_TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_json" | head -n1)
+		fi
 	fi
 
-	if [ -z "$RELEASE_TAG" ]; then
-		warn "не удалось определить последний релиз GitHub; ставлю ветку $BRANCH"
-		RELEASE_TAG=$BRANCH
-		RELEASE_TAR="https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz"
+	if [ -n "$RELEASE_TAG" ]; then
+		RELEASE_TAR="$GH_BASE/archive/refs/tags/$RELEASE_TAG.tar.gz"
+		ok "последний релиз: $RELEASE_TAG"
+	else
+		RELEASE_TAG="latest"
+		RELEASE_TAR="$GH_BASE/archive/refs/heads/$BRANCH.tar.gz"
+		warn "не удалось определить последний релиз; резервный источник — ветка $BRANCH"
+	fi
+
+	# Keep the released installer on the router, not the copy we were run from.
+	if fetch "$ASSET_BASE/install.sh" "$TMP/install.sh"; then
+		:
+	else
+		rm -f "$TMP/install.sh"
+	fi
+}
+
+install_apks() {
+	if [ "$NO_DEPS" = "1" ]; then
+		say "[*] --no-deps: ставлю файлы без пакетного менеджера"
+		return 1
+	fi
+	if [ -z "$ASSET_BASE" ]; then
+		say "[*] Ставлю из исходников ветки $BRANCH"
+		return 1
+	fi
+
+	_core="$TMP/$CORE_APK"
+	_luci="$TMP/$LUCI_APK"
+
+	say "[*] Скачиваю пакеты релиза $RELEASE_TAG..."
+	if ! fetch "$ASSET_BASE/$CORE_APK" "$_core"; then
+		warn "не удалось скачать $CORE_APK"
+		return 1
+	fi
+
+	_set="$_core"
+	if [ "$NO_LUCI" = "0" ]; then
+		if fetch "$ASSET_BASE/$LUCI_APK" "$_luci"; then
+			_set="$_core $_luci"
+		else
+			warn "не удалось скачать $LUCI_APK; ставлю только ядро"
+		fi
+	fi
+
+	# The release packages are unsigned, so apk wants --allow-untrusted.
+	# Word splitting is intentional: apk takes a list of files.
+	# shellcheck disable=SC2086
+	if apk add --allow-untrusted $_set; then
+		MODE="apk"
+		return 0
+	fi
+	# Older/newer apk builds may spell the switch differently.
+	# shellcheck disable=SC2086
+	if apk add $_set; then
+		MODE="apk"
 		return 0
 	fi
 
-	RELEASE_TAR="https://github.com/$REPO/archive/refs/tags/$RELEASE_TAG.tar.gz"
-	ok "последний релиз: $RELEASE_TAG"
+	warn "apk не смог установить пакеты релиза; ставлю из исходников"
+	return 1
 }
 
 download_and_extract() {
 	_tar="$TMP/release.tar.gz"
 	say "[*] Скачиваю $RELEASE_TAG..."
 	if ! fetch "$RELEASE_TAR" "$_tar"; then
-		if [ -n "$API_TAR" ] && fetch "$API_TAR" "$_tar"; then
-			:
-		else
-			die "не удалось скачать $RELEASE_TAG; проверьте DNS/TLS/ca-bundle"
-		fi
+		die "не удалось скачать $RELEASE_TAG; проверьте DNS/TLS/ca-bundle"
 	fi
 
 	tar -tzf "$_tar" >/dev/null 2>&1 || die "скачанный архив не является корректным tar.gz"
@@ -348,12 +429,14 @@ install_luci() {
 install_self() {
 	mkdir -p "$INSTALLER_DIR" || die "не удалось создать $INSTALLER_DIR"
 
-	if [ -f "$src_root/install.sh" ]; then
-		cp "$src_root/install.sh" "$INSTALLER_PATH" || die "не удалось сохранить установщик"
+	if [ -f "$TMP/install.sh" ]; then
+		cp "$TMP/install.sh" "$INSTALLER_PATH" || warn "не удалось сохранить установщик"
+	elif [ -n "$src_root" ] && [ -f "$src_root/install.sh" ]; then
+		cp "$src_root/install.sh" "$INSTALLER_PATH" || warn "не удалось сохранить установщик"
 	elif [ -f "$0" ] && [ "$(basename "$0")" != "sh" ]; then
-		cp "$0" "$INSTALLER_PATH" || die "не удалось сохранить установщик"
+		cp "$0" "$INSTALLER_PATH" || warn "не удалось сохранить установщик"
 	else
-		warn "в релизе не найден install.sh; $INSTALLER_PATH отсутствует"
+		warn "install.sh не найден; $INSTALLER_PATH отсутствует"
 	fi
 
 	if [ -f "$INSTALLER_PATH" ]; then
@@ -403,6 +486,12 @@ iw_monitor_check() {
 post_checks() {
 	say ""
 	ok "Darkcapture-WRT $RELEASE_TAG установлен"
+	say "  Версия:     $RELEASE_TAG"
+	if [ "$MODE" = "apk" ]; then
+		say "  Режим:      apk (пакеты $CORE_PKG, $LUCI_PKG)"
+	else
+		say "  Режим:      копирование файлов"
+	fi
 	say "  CLI:        mrdark"
 	if [ "$NO_LUCI" = "0" ]; then
 		say "  LuCI:       Network -> mrdark"
@@ -449,6 +538,20 @@ do_uninstall() {
 		/usr/libexec/mrdark/cleanup.sh >/dev/null 2>&1 || true
 	fi
 
+	# The config must survive: keep a copy in case apk removes it.
+	if [ -f /etc/config/mrdark ]; then
+		cp /etc/config/mrdark "$TMP/mrdark.conf.bak" 2>/dev/null || true
+	fi
+
+	# Packages installed through apk go away cleanly; file-mode installs and
+	# older versions are handled by the explicit removals below.
+	apk del "$CORE_PKG" "$LUCI_PKG" >/dev/null 2>&1 || true
+
+	if [ ! -f /etc/config/mrdark ] && [ -f "$TMP/mrdark.conf.bak" ]; then
+		cp "$TMP/mrdark.conf.bak" /etc/config/mrdark 2>/dev/null &&
+			chmod 0600 /etc/config/mrdark 2>/dev/null
+	fi
+
 	rm -f /etc/rc.d/S95mrdark /etc/rc.d/K10mrdark
 	rm -rf /usr/libexec/mrdark
 	rm -f /usr/bin/mrdark /etc/init.d/mrdark /etc/uci-defaults/90_mrdark
@@ -475,19 +578,26 @@ main() {
 	parse_args "$@"
 	require_root
 
+	TMP=$(mktemp -d /tmp/darkcapture.XXXXXX) || die "не удалось создать временный каталог"
+
 	if [ "$UNINSTALL" = "1" ]; then
 		do_uninstall
 		exit 0
 	fi
 
 	check_openwrt
-	TMP=$(mktemp -d /tmp/darkcapture.XXXXXX) || die "не удалось создать временный каталог"
-
 	install_deps
 	resolve_release
-	download_and_extract
-	install_core
-	install_luci
+
+	if install_apks; then
+		ok "пакеты установлены через apk"
+	else
+		say "[*] Устанавливаю из исходников..."
+		download_and_extract
+		install_core
+		install_luci
+	fi
+
 	install_self
 	apply_defaults
 	post_checks
