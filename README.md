@@ -27,8 +27,27 @@ SSH/LuCI по этому же диапазону может пропасть. Д
 ## Установка через SSH — одной командой
 
 ```sh
+uclient-fetch -O /tmp/darkcapture-install.sh https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh && sh /tmp/darkcapture-install.sh
+```
+
+`uclient-fetch` есть в любом OpenWrt; `wget` там может отсутствовать (в busybox
+его часто нет), поэтому он — не основной вариант:
+
+```sh
 wget -O /tmp/darkcapture-install.sh https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh && sh /tmp/darkcapture-install.sh
 ```
+
+Если роутер не имеет выхода на github.com (443 блокируется провайдером или
+прокси не настроен), скачайте оба APK на компьютере и загрузите их на роутер:
+
+```sh
+# на роутере: принять файлы с ПК
+scp mrdark-core.apk luci-app-mrdark.apk root@192.168.1.1:/tmp/
+# и установить
+apk add --allow-untrusted /tmp/mrdark-core.apk /tmp/luci-app-mrdark.apk
+```
+
+Или через LuCI: **System → Software → Upload Package**.
 
 Установщик всегда доступен по постоянной ссылке — она указывает на последний релиз:
 
