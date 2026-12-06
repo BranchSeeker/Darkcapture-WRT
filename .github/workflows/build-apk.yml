@@ -285,10 +285,11 @@ jobs:
             Универсальные пакеты (`arch:noarch`) для OpenWrt 25+ на любой архитектуре:
             `aarch64_cortex-a53`, `mips_24kc`, `mipsel_24kc`, `arm_cortex-a7_neon-vfpv4` и других.
 
-            Установка одной командой (всегда последняя версия):
+            Установка одной командой (всегда последняя версия).
+            `uclient-fetch` есть в любом OpenWrt, `wget` может отсутствовать:
 
             ```sh
-            wget -O /tmp/darkcapture-install.sh https://github.com/${{ github.repository }}/releases/latest/download/install.sh && sh /tmp/darkcapture-install.sh
+            uclient-fetch -O /tmp/darkcapture-install.sh https://github.com/${{ github.repository }}/releases/latest/download/install.sh && sh /tmp/darkcapture-install.sh
             ```
 
             Ручная установка пакетов:
@@ -297,6 +298,16 @@ jobs:
             apk update
             apk add --allow-untrusted ./mrdark-core.apk ./luci-app-mrdark.apk
             ```
+
+            Если роутер не имеет выхода на github.com (443 блокируется провайдером),
+            скачайте оба APK на компьютере, загрузите их на роутер и поставьте:
+
+            ```sh
+            scp mrdark-core.apk luci-app-mrdark.apk root@192.168.1.1:/tmp/
+            ssh root@192.168.1.1 'apk add --allow-untrusted /tmp/mrdark-core.apk /tmp/luci-app-mrdark.apk'
+            ```
+
+            или через LuCI: **System → Software → Upload Package**.
 
             Установщик, APK и `VERSION` лежат по постоянным ссылкам
             `.../releases/latest/download/<файл>` и указывают на этот релиз,
