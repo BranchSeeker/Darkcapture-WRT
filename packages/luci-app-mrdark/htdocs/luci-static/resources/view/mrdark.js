@@ -26,6 +26,7 @@ var callSettingsSet = rpc.declare({ object: 'mrdark', method: 'settings_set', pa
 var callFileReadB64 = rpc.declare({ object: 'file', method: 'read', params: [ 'path', 'base64' ], expect: {} });
 
 var SETTINGS_FIELDS = [
+	[ 'confirm_authorized', 'Подтверждаю, что у меня есть разрешение тестировать эти сети', 'bool' ],
 	[ 'deauth_count', 'Deauth packets per attempt', 'number' ],
 	[ 'deauth_bursts', 'Deauth bursts (1-3)', 'number' ],
 	[ 'caps_target', 'Valid captures per target', 'number' ],
@@ -397,10 +398,41 @@ return view.extend({
 				statusCard.appendChild(E('div', { 'class': 'alert-message danger' }, [
 					String(s.last_error.code) + ': ' + String(s.last_error.msg)
 				]));
+
+				if (String(s.last_error.code) == 'E_NOT_AUTHORIZED')
+					statusCard.appendChild(E('p', { 'class': 'cbi-value-description' }, [
+						'Поставьте галочку «Подтверждаю, что у меня есть разрешение…» во вкладке «Настройки» и нажмите «Сохранить».'
+					]));
+				if (String(s.last_error.code) == 'E_RADIO_BUSY')
+					statusCard.appendChild(E('p', { 'class': 'cbi-value-description' }, [
+						'Радио занято netifd: отключите Wi-Fi на этом радио (Network → Wireless) или нажмите «Настройки» → «Сохранить» после отключения.'
+					]));
 			}
 
 			statusCard.appendChild(E('div', { 'class': 'cbi-button-row' }, [
-				btn('Старт', 'cbi-button-action', callJobStart),
+				btn('Старт', 'cbi-button-action', function() {
+					// the worker refuses to start until the operator confirms that
+					// the targets are authorised; ask once and remember the answer
+					if (String(settings.confirm_authorized) == '1')
+						return callJobStart();
+
+					if (!window.confirm('Подтвердите, что у вас есть разрешение тестировать выбранные сети.\n\nВключить подтверждение и запустить задачу?'))
+						return;
+
+					return callSettingsSet(JSON.stringify({ confirm_authorized: '1' })).then(function(r) {
+						if (!r || r.ok === false) {
+							notify('Не удалось включить подтверждение: ' + ((r && r.error) || '?'), 'danger');
+							return;
+						}
+
+						settings.confirm_authorized = '1';
+
+						if (inputs.confirm_authorized)
+							inputs.confirm_authorized.checked = true;
+
+						return callJobStart();
+					});
+				}),
 				' ',
 				btn('Пауза', 'cbi-button-neutral', callJobPause),
 				' ',
@@ -551,11 +583,19 @@ return view.extend({
 		var setRows = [];
 
 		SETTINGS_FIELDS.forEach(function(f) {
-			var inp = E('input', {
-				'class': 'cbi-input-text',
-				'type': f[2],
-				'value': (settings[f[0]] != null) ? String(settings[f[0]]) : ''
-			});
+			var inp;
+
+			if (f[2] == 'bool') {
+				inp = E('input', { 'type': 'checkbox' });
+				inp.checked = (String(settings[f[0]]) == '1');
+			}
+			else {
+				inp = E('input', {
+					'class': 'cbi-input-text',
+					'type': f[2],
+					'value': (settings[f[0]] != null) ? String(settings[f[0]]) : ''
+				});
+			}
 
 			inputs[f[0]] = inp;
 			setRows.push(E('div', { 'class': 'cbi-value' }, [
@@ -567,7 +607,12 @@ return view.extend({
 		function saveSettings() {
 			var val = {};
 
-			Object.keys(inputs).forEach(function(k) { val[k] = inputs[k].value; });
+			Object.keys(inputs).forEach(function(k) {
+				var el = inputs[k];
+
+				// a checkbox has no meaningful .value ("on"), the worker wants 1/0
+				val[k] = (el.type == 'checkbox') ? (el.checked ? '1' : '0') : el.value;
+			});
 
 			return callSettingsSet(JSON.stringify(val)).then(function(r) {
 				if (!r || r.ok === false)
