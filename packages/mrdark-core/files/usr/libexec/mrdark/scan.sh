@@ -34,6 +34,26 @@ mrd_scan_run() {
 	mrd_clear_error
 	mrd_status_write
 
+	# A single-radio box (built-in SoC phy) cannot hop channels while the AP
+	# holds the phy: hostapd keeps the channel, so "iw ... set channel" returns
+	# EBUSY and the scan only ever sees whatever sits on the AP's own channel.
+	# Release the radio through netifd for the duration of the scan and give it
+	# back on every exit path (including failures) via the EXIT trap.
+	mrd_radio_prepare
+	_rc=$?
+	case "$_rc" in
+		0) ;;
+		1)
+			mrd_scan_fail "no monitor-capable 2.4GHz phy found" E_NO_MONITOR
+			return 1
+			;;
+		*)
+			mrd_scan_fail "network.wireless still owns the radio" E_RADIO_BUSY
+			return 1
+			;;
+	esac
+	trap 'mrd_radio_restore' EXIT
+
 	if ! mrd_mon_ensure; then
 		mrd_scan_fail "cannot create $MRD_MON" E_MONITOR_FAIL
 		return 1
@@ -47,14 +67,11 @@ mrd_scan_run() {
 	fi
 
 	# rtl8xxxu silently stops receiving after the monitor interface has been
-	# re-created; a driver reload brings it back (see radio.sh header)
+	# re-created; a driver reload brings it back (see radio.sh header).
+	# On a quiet channel a short probe can legitimately see nothing, so this
+	# check only warns: the scan capture itself is the real proof of RX.
 	if ! mrd_mon_health; then
-		mrd_log warn "scan: no frames on $MRD_MON, reloading driver"
-		mrd_sput sys.need_reload 1
-		if ! mrd_mon_ensure || ! mrd_mon_health; then
-			mrd_scan_fail "radio receives nothing" E_RADIO
-			return 1
-		fi
+		mrd_log warn "scan: no frames on $MRD_MON before hopping, continuing"
 	fi
 
 	_dur=$(mrd_cfg scan_duration 30)
@@ -67,6 +84,11 @@ mrd_scan_run() {
 	for _c in $MRD_CHANNELS; do
 		_nch=$((_nch + 1))
 	done
+	# scan_duration is the budget for the whole sweep, not per channel: a
+	# channel switch alone costs ~1.5s on this radio, so a fixed dwell per
+	# channel made a "30s" scan take 70s+. The dwell is recalculated from the
+	# remaining budget before every channel instead.
+	_t_start=$(mrd_now)
 	_per=$((_dur / _nch))
 	[ "$_per" -ge 1 ] || _per=1
 	# hard deadline: a wedged driver must not hang the worker forever
@@ -75,13 +97,28 @@ mrd_scan_run() {
 	rm -f "$MRD_SCAN"/scan*.pcap 2>/dev/null
 	_cap="$MRD_SCAN/scan.pcap"
 
-	tcpdump -i "$MRD_MON" -U -s 512 -w "$_cap" >/dev/null 2>"$MRD_SCAN/tcpdump.err" &
-	_pid=$!
-	mrd_pid_write tcpdump "$_pid"
-	sleep 1
-	if ! kill -0 "$_pid" 2>/dev/null; then
-		mrd_scan_fail "tcpdump failed to start" E_TCPDUMP
-		return 1
+	# Only the management frames that describe a network (beacon 0x80, probe
+	# response 0x50): mrdark-verify parses the pcap byte by byte on a slow MIPS
+	# core, and a full 13-channel sweep of raw traffic is hundreds of KB, i.e.
+	# minutes of parsing. Dropping data frames keeps the sweep in seconds.
+	# A tcpdump built without 802.11 filter support rejects the expression and
+	# exits at once; that must not fail the scan, so retry unfiltered once.
+	mrd_scan_tcpdump() {
+		tcpdump -i "$MRD_MON" -U -s 512 -w "$_cap" "$@" \
+			>/dev/null 2>"$MRD_SCAN/tcpdump.err" &
+		_pid=$!
+		mrd_pid_write tcpdump "$_pid"
+		sleep 1
+		kill -0 "$_pid" 2>/dev/null
+	}
+
+	if ! mrd_scan_tcpdump 'wlan[0] & 0xfc == 0x80 or wlan[0] & 0xfc == 0x50'; then
+		mrd_log warn "scan: filtered capture did not start, retrying unfiltered"
+		rm -f "$_cap" 2>/dev/null
+		if ! mrd_scan_tcpdump; then
+			mrd_scan_fail "tcpdump failed to start" E_TCPDUMP
+			return 1
+		fi
 	fi
 
 	_i=0
@@ -93,6 +130,12 @@ mrd_scan_run() {
 			stop*) _abort=1; break ;;
 		esac
 		mrd_set_channel "$_c" || mrd_log warn "scan: cannot set channel $_c"
+		# share what is left of the budget between the channels still to come
+		_left=$((_nch - _done))
+		[ "$_left" -ge 1 ] || _left=1
+		_budget=$((_dur - ($(mrd_now) - _t_start)))
+		[ "$_budget" -gt 0 ] || _budget=0
+		_per=$((_budget / _left))
 		_j=0
 		while [ "$_j" -lt "$_per" ]; do
 			case "$(mrd_cmd_peek)" in

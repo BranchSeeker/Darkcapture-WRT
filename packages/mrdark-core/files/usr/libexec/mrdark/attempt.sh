@@ -153,7 +153,6 @@ mrd_attempt() {
 		fi
 		_b=$((_b + 1))
 	done
-	mrd_log info "deauth#2: ${_rest} pkts rc=${_rc2} $(mrd_aireplay_note "$MRD_RAW/aireplay2.log")"
 
 	# wait out the rest of the window
 	_left=$((_win - ($(mrd_now) - _t0)))

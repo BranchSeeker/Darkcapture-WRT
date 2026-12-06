@@ -207,6 +207,21 @@ function tail_lines(path, count) {
 	return lines;
 }
 
+// status.json is rewritten by the worker on its one-second tick, so right
+// after a scan command it can still describe the previous scan. The worker's
+// own state file changes first: while it says "queued"/"running" the scan is
+// in flight and that value wins, otherwise status.json is authoritative.
+function scan_in_flight() {
+	const raw = readfile(STATE + '/sys.scan_state');
+
+	if (raw == null)
+		return null;
+
+	const st = trim(raw);
+
+	return (st == 'queued' || st == 'running') ? st : null;
+}
+
 const methods = {
 	job_status: {
 		call: function() {
@@ -214,6 +229,14 @@ const methods = {
 
 			if (st == null)
 				return { version: 1, state: 'offline', job: {}, queue: [], counters: {}, storage: {}, scan: {} };
+
+			const live = scan_in_flight();
+
+			if (live != null && st.scan != null) {
+				st.scan.state = live;
+				if (live == 'queued')
+					st.scan.progress = 0;
+			}
 
 			return st;
 		}
@@ -232,8 +255,16 @@ const methods = {
 	scan_status: {
 		call: function() {
 			const st = read_json(STATUS);
+			const out = (st != null && st.scan != null) ? st.scan : { state: 'idle', progress: 0, count: 0 };
+			const live = scan_in_flight();
 
-			return (st != null && st.scan != null) ? st.scan : { state: 'idle', progress: 0, count: 0 };
+			if (live != null) {
+				out.state = live;
+				if (live == 'queued')
+					out.progress = 0;
+			}
+
+			return out;
 		}
 	},
 

@@ -50,12 +50,18 @@ cmd_scan() {
 		esac
 	done
 
+	# Mark the request as pending before queueing it, and poll the worker's
+	# own state file rather than status.json: status.json is rewritten on the
+	# worker's one-second tick, so polling it right after the command can
+	# still return the previous "done" and print stale results instantly.
+	mrd_sput sys.scan_state queued
+	mrd_sput sys.scan_progress 0
+
 	send_cmd scan
 
 	_i=0
-	while [ "$_i" -lt 120 ]; do
-		_st=$(grep -o '"scan":{"state":"[^"]*"' "$MRD_TMP/status.json" 2>/dev/null |
-			sed 's/.*"state":"//; s/"$//')
+	while [ "$_i" -lt 180 ]; do
+		_st=$(cat "$MRD_STATE/sys.scan_state" 2>/dev/null)
 		case "$_st" in
 			done|error) break ;;
 		esac

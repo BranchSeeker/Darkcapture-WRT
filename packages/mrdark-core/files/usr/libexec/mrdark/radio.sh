@@ -48,12 +48,45 @@ mrd_phy_driver() {
 	basename "$_d"
 }
 
-# true when netifd owns radios on this box
+# true when netifd has a radio that is actually up. A configured but down
+# radio is not "busy": after `network.wireless down` the UCI section still
+# exists, so "the config is not empty" would be true forever.
 mrd_wireless_busy() {
-	_s=$(ubus call network.wireless status 2>/dev/null | tr -d ' \t\r\n')
+	_s=$(ubus -S call network.wireless status 2>/dev/null)
 	[ -n "$_s" ] || return 1
-	[ "$_s" = "{}" ] && return 1
-	return 0
+	case "$_s" in
+		*'"up":true'*) return 0 ;;
+	esac
+	return 1
+}
+
+# UCI/netifd name of the radio that owns a phy (phy0 -> radio0).
+# `ubus call network.wireless down|up` takes the UCI section name, not the phy
+# name: passing "phy0" makes netifd ignore the request silently, the AP keeps
+# the channel and every "iw ... set channel" then fails with EBUSY.
+mrd_phy_radio() {
+	_p=$1
+	[ -n "$_p" ] || return 1
+	_dp=$(readlink -f "/sys/class/ieee80211/$_p/device" 2>/dev/null)
+	_dp=${_dp#/sys/devices/}
+	_rs=$(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p')
+	_n=0
+	_only=
+	for _r in $_rs; do
+		_n=$((_n + 1))
+		_only=$_r
+		_rp=$(uci -q get "wireless.$_r.path" 2>/dev/null)
+		if [ -n "$_dp" ] && [ -n "$_rp" ] && [ "$_rp" = "$_dp" ]; then
+			printf '%s' "$_r"
+			return 0
+		fi
+	done
+	# single-radio box: there is nothing else it could be
+	if [ "$_n" -eq 1 ] && [ -n "$_only" ]; then
+		printf '%s' "$_only"
+		return 0
+	fi
+	return 1
 }
 
 # re-enumerate the USB wifi device
@@ -134,11 +167,17 @@ mrd_radio_prepare() {
 	_phy=$(mrd_phy_pick) || return 1
 	mrd_sput sys.phy "$_phy"
 	if mrd_wireless_busy; then
-		mrd_log warn "netifd holds radios; trying to release $_phy"
-		ubus call network.wireless down "{\"device\":\"$_phy\"}" >/dev/null 2>&1
+		_radio=$(mrd_phy_radio "$_phy")
+		if [ -z "$_radio" ]; then
+			mrd_error E_RADIO_BUSY "no netifd radio owns $_phy"
+			return 2
+		fi
+		mrd_log warn "netifd holds $_radio ($_phy); releasing it"
+		ubus call network.wireless down "{\"device\":\"$_radio\"}" >/dev/null 2>&1
 		mrd_sput sys.radio_was_busy 1
+		mrd_sput sys.radio_name "$_radio"
 		if mrd_wireless_busy; then
-			mrd_error E_RADIO_BUSY "network.wireless still owns the radio; disable wireless on $_phy"
+			mrd_error E_RADIO_BUSY "network.wireless still owns $_radio; disable wireless on $_phy"
 			return 2
 		fi
 	fi
@@ -221,9 +260,11 @@ mrd_mon_health() {
 
 mrd_radio_restore() {
 	_phy=$(mrd_sget sys.phy)
-	if [ "$(mrd_sget sys.radio_was_busy)" = "1" ] && [ -n "$_phy" ]; then
-		ubus call network.wireless up "{\"device\":\"$_phy\"}" >/dev/null 2>&1
+	_radio=$(mrd_sget sys.radio_name)
+	[ -n "$_radio" ] || _radio=$(mrd_phy_radio "$_phy")
+	if [ "$(mrd_sget sys.radio_was_busy)" = "1" ] && [ -n "$_radio" ]; then
+		ubus call network.wireless up "{\"device\":\"$_radio\"}" >/dev/null 2>&1
 	fi
-	rm -f "$MRD_STATE/sys.radio_was_busy" 2>/dev/null
+	rm -f "$MRD_STATE/sys.radio_was_busy" "$MRD_STATE/sys.radio_name" 2>/dev/null
 	return 0
 }
