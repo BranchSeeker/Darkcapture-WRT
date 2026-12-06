@@ -528,7 +528,7 @@ post_checks() {
 	fi
 	say "  CLI:        mrdark"
 	if [ "$NO_LUCI" = "0" ]; then
-		say "  LuCI:       Network -> mrdark"
+		say "  LuCI:       Services -> Darkcapture-WRT"
 	fi
 	say "  Артефакты:  /root/cap"
 	say "  Установщик: $INSTALLER_PATH"
