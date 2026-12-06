@@ -591,7 +591,7 @@ return view.extend({
 		panes.push(scanPane, jobPane, artPane, setPane);
 
 		var root = E('div', {}, [
-			E('h2', {}, [ 'mrdark — захват EAPOL handshake' ]),
+			E('h2', {}, [ 'Darkcapture-WRT — захват EAPOL handshake' ]),
 			E('div', { 'class': 'cbi-button-row' }, [
 				makeTab('Сканер', 0), ' ', makeTab('Задача', 1), ' ', makeTab('Артефакты', 2), ' ', makeTab('Настройки', 3)
 			]),

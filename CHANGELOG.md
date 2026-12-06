@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.0 — 2026-12-06
+
+### Добавлено
+
+- **Зеркала GitHub.** `github.com` блокируется частью провайдеров (в РФ 443 к
+  github.com таймаутится, при этом `raw.githubusercontent.com` и публичные
+  прокси работают). Установщик пробует адрес напрямую, затем через
+  `https://gh-proxy.com/`, `https://ghfast.top/` и `https://ghproxy.net/`
+  (префикс + исходный URL). Список переопределяется `GH_MIRRORS`, пустое
+  значение отключает зеркала.
+- Установка одной командой теперь идёт через `raw.githubusercontent.com`, плюс
+  вариант через jsDelivr (`cdn.jsdelivr.net/gh/...@main/install.sh`).
+
+### Изменено
+
+- LuCI: приложение называется **Darkcapture-WRT** и живёт в **Services**, а не в
+  Network (URL: `/cgi-bin/luci/admin/services/darkcapture-wrt`). Внутренние
+  имена (`mrdark-core`, служба `mrdark`, CLI `mrdark`, конфиг `/etc/config/mrdark`)
+  не менялись, чтобы обновление было бесшовным.
+- README: раздел «Зеркала», офлайн-установка, напоминание, что для входа в LuCI
+  у root должен быть пароль.
+
 ## 1.0.1 — 2026-12-06
 
 Работа на реальном железе с встроенным радио (проверено на Zbtlink ZBT-WE826,

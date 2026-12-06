@@ -1,7 +1,7 @@
 {
-	"admin/network/mrdark": {
-		"title": "mrdark",
-		"order": 90,
+	"admin/services/darkcapture-wrt": {
+		"title": "Darkcapture-WRT",
+		"order": 60,
 		"action": {
 			"type": "view",
 			"path": "mrdark"

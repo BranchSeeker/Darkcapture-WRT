@@ -286,11 +286,22 @@ jobs:
             `aarch64_cortex-a53`, `mips_24kc`, `mipsel_24kc`, `arm_cortex-a7_neon-vfpv4` и других.
 
             Установка одной командой (всегда последняя версия).
-            `uclient-fetch` есть в любом OpenWrt, `wget` может отсутствовать:
+            `uclient-fetch` есть в любом OpenWrt, `wget` может отсутствовать.
+            `raw.githubusercontent.com` работает и там, где `github.com` заблокирован:
 
             ```sh
-            uclient-fetch -O /tmp/darkcapture-install.sh https://github.com/${{ github.repository }}/releases/latest/download/install.sh && sh /tmp/darkcapture-install.sh
+            uclient-fetch -O /tmp/darkcapture-install.sh https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh && sh /tmp/darkcapture-install.sh
             ```
+
+            Если недоступен и он — через jsDelivr:
+
+            ```sh
+            uclient-fetch -O /tmp/darkcapture-install.sh https://cdn.jsdelivr.net/gh/${{ github.repository }}@main/install.sh && sh /tmp/darkcapture-install.sh
+            ```
+
+            Пакеты установщик берёт из этого релиза сам, при необходимости через
+            зеркала (`https://gh-proxy.com/`, `https://ghfast.top/`,
+            `https://ghproxy.net/`); список задаётся переменной `GH_MIRRORS`.
 
             Ручная установка пакетов:
 
@@ -299,8 +310,8 @@ jobs:
             apk add --allow-untrusted ./mrdark-core.apk ./luci-app-mrdark.apk
             ```
 
-            Если роутер не имеет выхода на github.com (443 блокируется провайдером),
-            скачайте оба APK на компьютере, загрузите их на роутер и поставьте:
+            Если GitHub недоступен полностью, скачайте оба APK на компьютере,
+            загрузите их на роутер и поставьте:
 
             ```sh
             scp mrdark-core.apk luci-app-mrdark.apk root@192.168.1.1:/tmp/
@@ -308,6 +319,8 @@ jobs:
             ```
 
             или через LuCI: **System → Software → Upload Package**.
+
+            В LuCI приложение находится в **Services → Darkcapture-WRT**.
 
             Установщик, APK и `VERSION` лежат по постоянным ссылкам
             `.../releases/latest/download/<файл>` и указывают на этот релиз,

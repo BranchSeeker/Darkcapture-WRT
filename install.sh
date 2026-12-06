@@ -34,6 +34,14 @@ INSTALLER_PATH="$INSTALLER_DIR/install.sh"
 VERSION_FILE="/etc/darkcapture-wrt.version"
 UA="Darkcapture-WRT-installer"
 
+# github.com is blocked by some ISPs (in RU 443 to github.com times out while
+# raw.githubusercontent.com and public proxies keep working). Every github.com
+# URL is therefore tried directly first and then through these prefixes; a
+# proxy URL is simply the prefix followed by the original URL, e.g.
+#   https://gh-proxy.com/https://github.com/<repo>/releases/latest/download/...
+# Override with GH_MIRRORS="https://my.mirror/" or GH_MIRRORS="" to disable.
+GH_MIRRORS=${GH_MIRRORS:-"https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/"}
+
 # Package and asset names are part of the release contract: the workflow
 # uploads both the pinned (mrdark-core-1.0.0-r57.apk) and the stable
 # (mrdark-core.apk) names, and the stable ones are what we download here.
@@ -197,6 +205,32 @@ fetch() {
 	return 0
 }
 
+# fetch a github.com URL, falling back to public proxies when the direct
+# attempt fails (blocked TCP 443, DNS poisoning, captive portal, ...)
+fetch_gh() {
+	_url=$1
+	_out=$2
+
+	if fetch "$_url" "$_out"; then
+		return 0
+	fi
+
+	case "$_url" in
+		https://github.com/*) ;;
+		*) return 1 ;;
+	esac
+	[ -n "$GH_MIRRORS" ] || return 1
+
+	for _m in $GH_MIRRORS; do
+		warn "github.com недоступен, пробую зеркало $_m"
+		if fetch "$_m$_url" "$_out"; then
+			ok "скачано через $_m"
+			return 0
+		fi
+	done
+	return 1
+}
+
 install_deps() {
 	if [ "$NO_DEPS" = "1" ]; then
 		warn "пропускаю установку зависимостей (--no-deps)"
@@ -259,12 +293,12 @@ resolve_release() {
 	say "[*] Ищу последний релиз..."
 
 	_ver="$TMP/VERSION"
-	if fetch "$ASSET_BASE/VERSION" "$_ver"; then
+	if fetch_gh "$ASSET_BASE/VERSION" "$_ver"; then
 		RELEASE_TAG=$(sed -n '1s/[[:space:]]*$//;1p' "$_ver")
 	fi
 	if [ -z "$RELEASE_TAG" ]; then
 		_json="$TMP/release.json"
-		if fetch "$API_LATEST" "$_json"; then
+		if fetch_gh "$API_LATEST" "$_json"; then
 			RELEASE_TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_json" | head -n1)
 		fi
 	fi
@@ -279,7 +313,7 @@ resolve_release() {
 	fi
 
 	# Keep the released installer on the router, not the copy we were run from.
-	if fetch "$ASSET_BASE/install.sh" "$TMP/install.sh"; then
+	if fetch_gh "$ASSET_BASE/install.sh" "$TMP/install.sh"; then
 		:
 	else
 		rm -f "$TMP/install.sh"
@@ -300,14 +334,14 @@ install_apks() {
 	_luci="$TMP/$LUCI_APK"
 
 	say "[*] Скачиваю пакеты релиза $RELEASE_TAG..."
-	if ! fetch "$ASSET_BASE/$CORE_APK" "$_core"; then
+	if ! fetch_gh "$ASSET_BASE/$CORE_APK" "$_core"; then
 		warn "не удалось скачать $CORE_APK"
 		return 1
 	fi
 
 	_set="$_core"
 	if [ "$NO_LUCI" = "0" ]; then
-		if fetch "$ASSET_BASE/$LUCI_APK" "$_luci"; then
+		if fetch_gh "$ASSET_BASE/$LUCI_APK" "$_luci"; then
 			_set="$_core $_luci"
 		else
 			warn "не удалось скачать $LUCI_APK; ставлю только ядро"
@@ -335,8 +369,8 @@ install_apks() {
 download_and_extract() {
 	_tar="$TMP/release.tar.gz"
 	say "[*] Скачиваю $RELEASE_TAG..."
-	if ! fetch "$RELEASE_TAR" "$_tar"; then
-		die "не удалось скачать $RELEASE_TAG; проверьте DNS/TLS/ca-bundle"
+	if ! fetch_gh "$RELEASE_TAR" "$_tar"; then
+		die "не удалось скачать $RELEASE_TAG; проверьте DNS/TLS/ca-bundle (зеркала: $GH_MIRRORS)"
 	fi
 
 	tar -tzf "$_tar" >/dev/null 2>&1 || die "скачанный архив не является корректным tar.gz"

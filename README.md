@@ -27,18 +27,45 @@ SSH/LuCI по этому же диапазону может пропасть. Д
 ## Установка через SSH — одной командой
 
 ```sh
-uclient-fetch -O /tmp/darkcapture-install.sh https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh && sh /tmp/darkcapture-install.sh
+uclient-fetch -O /tmp/darkcapture-install.sh https://raw.githubusercontent.com/BranchSeeker/Darkcapture-WRT/main/install.sh && sh /tmp/darkcapture-install.sh
 ```
 
 `uclient-fetch` есть в любом OpenWrt; `wget` там может отсутствовать (в busybox
-его часто нет), поэтому он — не основной вариант:
+его часто нет). `raw.githubusercontent.com` работает и в сетях, где сам
+`github.com` заблокирован — установщик дальше сам берёт пакеты последнего
+релиза, при необходимости через зеркала.
+
+Если и `raw.githubusercontent.com` недоступен, те же файлы отдаёт jsDelivr:
 
 ```sh
-wget -O /tmp/darkcapture-install.sh https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh && sh /tmp/darkcapture-install.sh
+uclient-fetch -O /tmp/darkcapture-install.sh https://cdn.jsdelivr.net/gh/BranchSeeker/Darkcapture-WRT@main/install.sh && sh /tmp/darkcapture-install.sh
 ```
 
-Если роутер не имеет выхода на github.com (443 блокируется провайдером или
-прокси не настроен), скачайте оба APK на компьютере и загрузите их на роутер:
+## Зеркала
+
+`github.com` блокируется частью провайдеров (в РФ 443 к github.com часто
+таймаутится, при этом `raw.githubusercontent.com` и публичные прокси работают).
+Установщик пробует адрес напрямую, а затем через прокси по очереди:
+
+```text
+https://gh-proxy.com/     https://ghfast.top/     https://ghproxy.net/
+```
+
+Прокси-ссылка — это просто префикс плюс исходный адрес:
+
+```sh
+uclient-fetch -O /tmp/dc.sh https://gh-proxy.com/https://github.com/BranchSeeker/Darkcapture-WRT/releases/latest/download/install.sh
+sh /tmp/dc.sh
+```
+
+Свой список зеркал задаётся переменной (пустое значение отключает их):
+
+```sh
+GH_MIRRORS="https://my.mirror/" sh /usr/libexec/darkcapture-wrt/install.sh
+```
+
+Если до GitHub не доходит вообще ничего, скачайте оба APK на компьютере и
+загрузите их на роутер:
 
 ```sh
 # на роутере: принять файлы с ПК
@@ -142,7 +169,9 @@ APK в git не хранятся — только в релизах.
 
 ## Использование
 
-LuCI: **Network → mrdark** (вкладки «Сканер», «Задача», «Артефакты», «Настройки»).
+LuCI: **Services → Darkcapture-WRT** (вкладки «Сканер», «Задача», «Артефакты», «Настройки»).
+Для входа в LuCI у root должен быть пароль (`passwd`): с пустым паролем LuCI
+сессию не выдаёт.
 
 CLI:
 
